@@ -30,6 +30,10 @@ disable-apiserver: true
 disable-controller-manager: true
 disable-scheduler: true
 {% endif %}
+{% if inventory_hostname not in groups['workers'] and rke2_etcd_s3_config_secret | length > 0 %}
+etcd-s3: true
+etcd-s3-config-secret: {{ rke2_etcd_s3_config_secret }}
+{% endif %}
 {% if inventory_hostname not in groups['workers'] %}
 {% set _apiserver_args = rke2_kube_apiserver_args | list %}
 {% set _apiserver_mounts = rke2_kube_apiserver_extra_mounts | list %}
