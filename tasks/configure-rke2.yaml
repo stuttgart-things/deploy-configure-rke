@@ -73,8 +73,18 @@
   ansible.builtin.template:
     src: "{{ rke2_config }}"
     dest: "{{ rke2_config_dir }}/config.yaml"
+  # holds the join token: never print it with --diff
+  diff: "{{ not (rke_no_log_secrets | bool) }}"
   register: _rke2_config_result
   notify: Restart rke2-server
+  tags: rke2_config
+
+# Root only, it holds the join token. A task of its own and no notify: a mode
+# change on an existing 0644 file must not restart rke2-server.
+- name: Restrict rke2 config to root
+  ansible.builtin.file:
+    path: "{{ rke2_config_dir }}/config.yaml"
+    mode: "0600"
   tags: rke2_config
 
 # Which hosts the "Restart rke2-server" handler walks (it runs once and
