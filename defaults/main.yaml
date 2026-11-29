@@ -75,6 +75,19 @@ rke2_configure_proxy: false
 rke2_kube_apiserver_args: []
 # Extra host paths for the apiserver static pod, "<host>:<container>[:ro]".
 rke2_kube_apiserver_extra_mounts: []
+
+# Copy the scheduled etcd snapshots to S3 as well (etcd servers only, not
+# workers). The name of a Secret in kube-system that holds the whole S3 config
+# (keys = the --etcd-s3-* flags: etcd-s3-endpoint, etcd-s3-endpoint-ca (PEM),
+# etcd-s3-access-key, etcd-s3-secret-key, etcd-s3-bucket, etcd-s3-folder, ...),
+# so no S3 credentials end up in config.yaml. rke2 reads the Secret at every
+# snapshot; it may be created after the nodes start. rke2 ignores the Secret
+# if any other etcd-s3-* option is set, so the role sets none.
+# S3 retention (cluster-wide, default 5) prunes old objects: the credential
+# needs s3:DeleteObject. Restoring from S3 cannot use the Secret, pass the
+# etcd-s3-* flags on the command line then.
+# Empty (default) = local snapshots only.
+rke2_etcd_s3_config_secret: ""
 # Structured authentication (AuthenticationConfiguration): the object below
 # apiVersion/kind, e.g. {jwt: [...]}. Non-empty: written to
 # rke2_authentication_config_dir on every server node, mounted read-only into

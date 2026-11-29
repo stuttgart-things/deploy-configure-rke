@@ -123,6 +123,45 @@ ansible-playbook sthings.deploy_rke.rke2 \
 
 </details>
 
+### ETCD SNAPSHOTS TO S3
+
+By default rke2 keeps its scheduled etcd snapshots only on each server's disk.
+To copy them to S3 as well, name a Secret in `kube-system` that holds the S3
+config (rke2's `etcd-s3-config-secret`):
+
+```yaml
+rke2_etcd_s3_config_secret: rke2-etcd-snapshot-s3-config
+```
+
+The role then sets only `etcd-s3: true` and `etcd-s3-config-secret` on the etcd
+servers, so no S3 credentials end up in `config.yaml`. rke2 ignores the Secret
+as soon as any other `etcd-s3-*` option is set. The Secret may be created after
+the nodes are up; rke2 reads it at every snapshot:
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: rke2-etcd-snapshot-s3-config
+  namespace: kube-system
+type: etcd.k3s.cattle.io/s3-config-secret
+stringData:
+  etcd-s3-endpoint: s3.example.com          # host, no scheme
+  etcd-s3-bucket: rke2-etcd-snapshots
+  etcd-s3-folder: <cluster>
+  etcd-s3-region: us-east-1
+  etcd-s3-access-key: <key>
+  etcd-s3-secret-key: <secret>
+  etcd-s3-endpoint-ca: |                    # PEM, if not a public CA
+    -----BEGIN CERTIFICATE-----
+    ...
+```
+
+S3 retention (`etcd-s3-retention`, cluster-wide, default 5) deletes old
+objects, so the credential needs `s3:DeleteObject`; turn on bucket versioning
+if deleted snapshots should stay recoverable. Restoring from S3 cannot use the
+Secret: pass the `etcd-s3-*` flags on the command line then.
+
 ### JOIN TOKEN IN LOGS
 
 The tasks that read and pass on the rke2/k3s join token use `no_log`, and the
