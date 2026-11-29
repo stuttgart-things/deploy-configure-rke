@@ -47,6 +47,9 @@ rke2_uninstall_script: /usr/local/bin/rke2-uninstall.sh
 fetched_kubeconfig_path: ./kubeconfig
 restart_rke2_already_running: true
 rke2_path_to_generated_token: "{{ rke_dir }}/server/node-token"
+# Hide the join token in task output (-v and up) and in --diff of config.yaml.
+# Set false only for debugging; the token then lands in logs.
+rke_no_log_secrets: true
 rke2_additional_manifests_path: "{{ rke_dir }}/server/manifests"
 # Must match a real tag together with rke2_k8s_version: v1.36.5 only exists as
 # +rke2r1 (rke2r2 was a 1.36.1-only respin).

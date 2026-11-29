@@ -123,6 +123,17 @@ ansible-playbook sthings.deploy_rke.rke2 \
 
 </details>
 
+### JOIN TOKEN IN LOGS
+
+The tasks that read and pass on the rke2/k3s join token use `no_log`, and the
+`config.yaml` template runs without `--diff`, so `-vv` (as in the examples above)
+does not print the token. `config.yaml` is set to `0600` (it holds the token);
+that is a task of its own, so the mode change alone does not restart rke2-server.
+For debugging only:
+
+```bash
+-e rke_no_log_secrets=false   # token appears in the output - rotate it afterwards
+```
 
 ## USAGE OPTION #2 - USING STANDALONE ROLES + COLLECTIONS</summary>
 

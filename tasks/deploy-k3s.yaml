@@ -71,12 +71,14 @@
   ansible.builtin.command: cat {{ k3s_path_to_generated_token }}
   register: k3s_token
   changed_when: false
+  no_log: "{{ rke_no_log_secrets | bool }}"
   when: inventory_hostname in groups['initial_master_node']
 
 - name: Set k3s token from inital master
   ansible.builtin.set_fact:
     k3s_shared_token: "{{ k3s_token.stdout }}"
   run_once: true
+  no_log: "{{ rke_no_log_secrets | bool }}"
   delegate_to: initial_master_node
 
 - name: Name the API server host for the kubeconfig
