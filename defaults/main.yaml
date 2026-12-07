@@ -241,10 +241,22 @@ k3s_path_to_generated_token: /var/lib/rancher/k3s/server/node-token
 # Re-run guard for the server install (tasks/deploy-k3s.yaml): the install script
 # only runs when the unit is missing, the installed version differs from
 # k3s_version, the config/registries file changed or an offline binary was
-# staged. Set k3s_force_reinstall: true to run it (and restart k3s) anyway.
+# staged. Set k3s_force_reinstall: true to run it anyway (the script itself
+# restarts k3s only if the binary, unit or env file changed).
 k3s_force_reinstall: false
+# true: a changed k3s-config.yaml or registries.yaml on an existing install
+# restarts k3s (registries.yaml: also k3s-agent on the additional nodes) and
+# waits for it (server: /readyz), k3s_restart_ready_retries x
+# k3s_restart_ready_delay. The install script does not restart for these
+# files ("No change detected so skipping service start", #63). Default true,
+# unlike rke2_restart_on_config_change: k3s has no other restart path, so
+# false means a changed config is written but not loaded until k3s restarts.
+k3s_restart_on_config_change: true
+k3s_restart_ready_retries: 30
+k3s_restart_ready_delay: 10
 k3s_binary_path: /usr/local/bin/k3s
 k3s_server_unit_path: /etc/systemd/system/k3s.service
+k3s_agent_unit_path: /etc/systemd/system/k3s-agent.service
 k3s_master_ip: "{{ groups.initial_master_node | map('extract', hostvars, 'ansible_default_ipv4') | map(attribute='address') }}"
 # Node names the additional nodes register under (OS hostname, as k3s uses it);
 # each is waited for and labelled with the worker role.

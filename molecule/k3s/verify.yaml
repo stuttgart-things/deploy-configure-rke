@@ -1,6 +1,8 @@
 ---
 # kube-apiserver --authentication-config on the k3s server (k3s.yaml): the
 # flag in the k3s config, the file root-only, and the apiserver up with it.
+# After side_effect.yaml (second converge with a changed k3s config, #63):
+# k3s was restarted and has the new arg, the k3s-agents were not restarted.
 - name: Verify
   hosts: initial_master_node
   gather_facts: false
@@ -46,3 +48,50 @@
       register: _readyz
       changed_when: false
       failed_when: _readyz.stdout != 'ok'
+
+    - name: Read the activation time recorded by side_effect.yaml
+      ansible.builtin.slurp:
+        src: /var/tmp/molecule-k3s-active-enter
+      register: _active_enter_before
+      failed_when: false
+
+    - name: Read the current activation time of k3s
+      ansible.builtin.systemd:
+        name: k3s
+      register: _active_enter_now
+
+    - name: The changed k3s config restarted k3s and is loaded
+      vars:
+        _args: "{{ (_k3s_config.content | b64decode | from_yaml)['kube-apiserver-arg'] | default([]) }}"
+      ansible.builtin.assert:
+        that:
+          - "'audit-log-maxbackup=3' in _args"
+          - _active_enter_now.status.ActiveEnterTimestampMonotonic != (_active_enter_before.content | b64decode | trim)
+        fail_msg: >-
+          k3s-config.yaml changed on the second converge, but k3s was not
+          restarted (ActiveEnterTimestampMonotonic still
+          {{ _active_enter_now.status.ActiveEnterTimestampMonotonic }}) -- #63.
+      when: _active_enter_before.content is defined
+
+- name: Verify the agents
+  hosts: additional_master_nodes
+  gather_facts: false
+  become: true
+
+  tasks:
+    - name: Read the activation time recorded by side_effect.yaml
+      ansible.builtin.slurp:
+        src: /var/tmp/molecule-k3s-active-enter
+      register: _active_enter_before
+      failed_when: false
+
+    - name: Read the current activation time of k3s-agent
+      ansible.builtin.systemd:
+        name: k3s-agent
+      register: _active_enter_now
+
+    - name: No k3s-agent restart without a registries change
+      ansible.builtin.assert:
+        that:
+          - _active_enter_now.status.ActiveEnterTimestampMonotonic == (_active_enter_before.content | b64decode | trim)
+      when: _active_enter_before.content is defined

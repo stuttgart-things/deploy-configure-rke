@@ -1,0 +1,29 @@
+---
+# Second converge on the existing install with a changed k3s-config.yaml
+# (#63): note when k3s / k3s-agent last started, then re-run k3s.yaml with
+# one more kube-apiserver arg. Same k3s version, so the install script itself
+# skips the restart ("No change detected") and the role has to do it.
+# verify.yaml: k3s restarted and has the arg, k3s-agent did not restart
+# (its registries.yaml did not change).
+- name: Record the k3s activation time
+  hosts: all
+  gather_facts: false
+  become: true
+
+  tasks:
+    - name: Read ActiveEnterTimestampMonotonic
+      ansible.builtin.systemd:
+        name: "{{ 'k3s' if inventory_hostname in groups['initial_master_node'] else 'k3s-agent' }}"
+      register: _active_enter
+
+    - name: Keep it for verify.yaml
+      ansible.builtin.copy:
+        content: "{{ _active_enter.status.ActiveEnterTimestampMonotonic }}\n"
+        dest: /var/tmp/molecule-k3s-active-enter
+        mode: "0644"
+
+- name: Converge again with a changed k3s config
+  ansible.builtin.import_playbook: k3s.yaml
+  vars:
+    molecule_k3s_extra_apiserver_args:
+      - audit-log-maxbackup=3
