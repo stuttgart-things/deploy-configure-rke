@@ -31,8 +31,8 @@
       ansible.builtin.include_tasks: check-authn-issuer.yaml
       loop: "{{ _rke2_authn.jwt | default([]) }}"
       loop_control:
-        loop_var: _rke2_jwt
-        label: "{{ _rke2_jwt.issuer.url }}"
+        loop_var: _authn_jwt
+        label: "{{ _authn_jwt.issuer.url }}"
       when: rke2_authentication_config_check_issuer | bool
 
     - name: Create authentication config dir

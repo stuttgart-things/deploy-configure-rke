@@ -769,6 +769,85 @@ kubectl --token "$ID_TOKEN" auth whoami
 
 </details>
 
+<details><summary>K3S KUBE-APISERVER: EXTRA ARGS, OIDC (STRUCTURED AUTHENTICATION)</summary>
+
+The k3s counterpart of the RKE2 section above, on the k3s server (the
+`initial_master_node`; `additional_master_nodes` join as agents). All empty by
+default: the rendered `/etc/rancher/k3s/k3s-config.yaml` stays as it was, so a
+re-run restarts nothing.
+
+```yaml
+# extra flags, without the leading dashes -> kube-apiserver-arg
+k3s_kube_apiserver_args:
+  - audit-log-maxage=30
+```
+
+`k3s_authentication_config` (a dict, the object below `apiVersion`/`kind`) or
+`k3s_authentication_config_src` (path on the controller of a complete file,
+copied byte for byte) -- one of the two, as for RKE2. The role writes it to
+`/etc/rancher/k3s/authn/authentication-config.yaml` (mode 0600) and adds
+`authentication-config=<that file>` to `kube-apiserver-arg`. k3s runs the
+apiserver in its own process, so no mount is needed. Example: OIDC logins from
+ZITADEL, the project roles as groups:
+
+```yaml
+k3s_authentication_config:
+  jwt:
+    - issuer:
+        url: https://zitadel.example.com            # exactly as in the discovery document
+        audiences:
+          - "<client id>"                           # the ID token's aud
+        certificateAuthority: |                     # optional: CA of a private issuer
+          -----BEGIN CERTIFICATE-----
+          ...
+          -----END CERTIFICATE-----
+      claimMappings:
+        username:
+          claim: email
+          prefix: "zitadel:"
+        groups:
+          expression: 'dyn(claims[?"urn:zitadel:iam:org:project:roles"].orValue({})).map(r, "zitadel:" + r)'
+```
+
+```yaml
+# or, from a file (apiVersion and kind included):
+k3s_authentication_config_src: /src/authentication-config.yaml
+```
+
+- **Checks** before the file is written: the API version
+  (`k3s_authentication_config_api_version`, or `apiVersion` of the `_src`
+  file) `apiserver.config.k8s.io/v1` needs Kubernetes >= 1.34 -- the run fails
+  if `k3s_version` is older (`v1beta1` for 1.30 - 1.33). The issuer check is
+  the one described for RKE2 (`k3s_authentication_config_check_issuer`,
+  default true). Turn it off for the first build of a cluster that hosts its
+  own IdP: the apiserver starts without the issuer and retries discovery every
+  10s, OIDC logins work once the IdP is up.
+- `k3s_kube_apiserver_args` must not carry `authentication-config=` itself
+  (the run fails): the role adds it.
+- Only in the role's own `k3s_config_template`; a custom template has to
+  render `kube-apiserver-arg` itself.
+
+**Restart.** A change of the authentication config alone restarts nothing:
+the apiserver reloads the file (`reloaded authentication config`) and keeps
+the old one if it rejects it. Adding (or removing) the flag changes
+`k3s-config.yaml`, so the role re-runs the k3s install script, which restarts
+k3s -- on a single-node cluster that is a short outage of everything on it.
+Pin `k3s_k8s_version` to the running build for that run, otherwise the install
+script upgrades k3s at the same time. kube-apiserver refuses to start on an
+invalid authentication config: validate the file first (see RKE2 above), and
+keep the admin kubeconfig as the way in when the IdP is down.
+
+Check on the server node:
+
+```bash
+grep -A3 kube-apiserver-arg /etc/rancher/k3s/k3s-config.yaml
+stat -c '%a %U' /etc/rancher/k3s/authn/authentication-config.yaml   # 600 root
+# with an ID token of the issuer:
+kubectl --token "$ID_TOKEN" auth whoami
+```
+
+</details>
+
 <details><summary>EXAMPLE K3S PLAYBOOK w/ ADDONS</summary>
 
 ```bash

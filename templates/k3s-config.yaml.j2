@@ -7,3 +7,15 @@ disable:
 {% for item in k3s_config.disable %}
 - {{ item }}
 {% endfor %}
+{% if inventory_hostname in groups['initial_master_node'] %}
+{% set _apiserver_args = k3s_kube_apiserver_args | list %}
+{% if (k3s_authentication_config | length > 0) or (k3s_authentication_config_src | length > 0) %}
+{% set _apiserver_args = _apiserver_args + ['authentication-config=' ~ k3s_authentication_config_dir ~ '/' ~ k3s_authentication_config_file] %}
+{% endif %}
+{% if _apiserver_args | length > 0 %}
+kube-apiserver-arg:
+{% for arg in _apiserver_args | unique %}
+- {{ arg | to_json }}
+{% endfor %}
+{% endif %}
+{% endif %}
