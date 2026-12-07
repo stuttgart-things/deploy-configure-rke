@@ -19,6 +19,7 @@ provisioner:
     ANSIBLE_VERBOSITY: 1
   playbooks:
     converge: ${MOLECULE_PLAYBOOK:-k3s.yaml} #converge.yml
+    verify: verify.yaml
   inventory:
     links:
       hosts: inventory.yaml
@@ -30,3 +31,4 @@ scenario:
     - syntax
     - prepare
     - converge
+    - verify

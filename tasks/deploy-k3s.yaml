@@ -11,6 +11,81 @@
     mode: 0755
   tags: rke2_config
 
+# Before the k3s config: the apiserver must find the file it is pointed at.
+# Server node only (the initial master; the additional nodes join as agents).
+# No restart on a change of this file alone: the apiserver reloads it (and
+# keeps the old one if it rejects it). Adding the flag changes the k3s config,
+# which re-runs the install script below -- that restarts k3s.
+- name: Create kube-apiserver authentication config
+  block:
+    - name: Use either k3s_authentication_config or k3s_authentication_config_src
+      ansible.builtin.assert:
+        that:
+          - not (k3s_authentication_config | length > 0 and k3s_authentication_config_src | length > 0)
+          - k3s_kube_apiserver_args | select('match', '^authentication-config=') | list | length == 0
+        fail_msg: >-
+          Set k3s_authentication_config OR k3s_authentication_config_src, not both,
+          and no authentication-config= in k3s_kube_apiserver_args (the role adds it).
+
+    # The config as the apiserver will read it, only to look at it (version
+    # and issuer checks below). Never written back: the file goes out by copy.
+    - name: Read authentication config
+      ansible.builtin.set_fact:
+        _k3s_authn: >-
+          {{ (lookup('ansible.builtin.file', k3s_authentication_config_src) | from_yaml)
+             if k3s_authentication_config_src | length > 0
+             else (k3s_authentication_config | combine({'apiVersion': k3s_authentication_config_api_version})) }}
+
+    - name: Check the authentication config API version against k3s_version
+      ansible.builtin.assert:
+        that:
+          - >-
+            _k3s_authn.apiVersion | default('') != 'apiserver.config.k8s.io/v1'
+            or (k3s_version | regex_replace('^v', '') | regex_replace('[+-].*$', '')) is version('1.34', '>=')
+        fail_msg: >-
+          {{ _k3s_authn.apiVersion | default('') }} needs Kubernetes >= 1.34, k3s_version is
+          {{ k3s_version }}. Use apiserver.config.k8s.io/v1beta1 for 1.30-1.33.
+        quiet: true
+
+    - name: Check that the node reaches each JWT issuer
+      ansible.builtin.include_tasks: check-authn-issuer.yaml
+      vars:
+        _authn_check_issuer_var: k3s_authentication_config_check_issuer
+      loop: "{{ _k3s_authn.jwt | default([]) }}"
+      loop_control:
+        loop_var: _authn_jwt
+        label: "{{ _authn_jwt.issuer.url }}"
+      when: k3s_authentication_config_check_issuer | bool
+
+    - name: Create authentication config dir
+      ansible.builtin.file:
+        path: "{{ k3s_authentication_config_dir }}"
+        state: directory
+        owner: "{{ rke2_user_name }}"
+        group: "{{ rke2_user_group }}"
+        mode: "0700"
+
+    - name: Create authentication config
+      ansible.builtin.template:
+        src: k3s-authentication-config.yaml.j2
+        dest: "{{ k3s_authentication_config_dir }}/{{ k3s_authentication_config_file }}"
+        owner: "{{ rke2_user_name }}"
+        group: "{{ rke2_user_group }}"
+        mode: "0600"
+      when: k3s_authentication_config | length > 0
+
+    - name: Copy authentication config
+      ansible.builtin.copy:
+        src: "{{ k3s_authentication_config_src }}"
+        dest: "{{ k3s_authentication_config_dir }}/{{ k3s_authentication_config_file }}"
+        owner: "{{ rke2_user_name }}"
+        group: "{{ rke2_user_group }}"
+        mode: "0600"
+      when: k3s_authentication_config_src | length > 0
+  when:
+    - (k3s_authentication_config | length > 0) or (k3s_authentication_config_src | length > 0)
+    - inventory_hostname in groups['initial_master_node']
+
 - name: Create k3s config
   ansible.builtin.template:
     src: "{{ k3s_config_template }}"

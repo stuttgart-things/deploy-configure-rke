@@ -14,6 +14,25 @@
     deploy_helm_charts: true
     fetched_kubeconfig_path: kubeconfig
 
+    # kube-apiserver --authentication-config (verify.yaml checks flag and file).
+    # No IdP in the scenario: the issuer check is off, OIDC logins would fail,
+    # certificates and ServiceAccount tokens keep working.
+    k3s_kube_apiserver_args:
+      - audit-log-maxage=30
+    k3s_authentication_config_check_issuer: false
+    k3s_authentication_config:
+      jwt:
+        - issuer:
+            url: https://zitadel.example.com
+            audiences:
+              - "<client id>"
+          claimMappings:
+            username:
+              claim: email
+              prefix: "zitadel:"
+            groups:
+              expression: 'dyn(claims[?"urn:zitadel:iam:org:project:roles"].orValue({})).map(r, "zitadel:" + r)'
+
     helm_repositories:
       ingress-nginx:
         url: https://kubernetes.github.io/ingress-nginx

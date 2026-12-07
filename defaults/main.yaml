@@ -257,6 +257,30 @@ k3s_config_dir: /etc/rancher/k3s
 k3s_config_name: k3s-config.yaml
 k3s_kubeconfig_path: /etc/rancher/k3s/k3s.yaml
 
+# kube-apiserver extras for k3s (the initial master, the only k3s server the
+# role builds; empty = k3s-config.yaml as before). Extra --flags without the
+# leading dashes -> kube-apiserver-arg, e.g. ["audit-log-maxage=30"]. k3s runs
+# the apiserver in-process: host paths need no mount. Only in the role's own
+# k3s_config_template.
+k3s_kube_apiserver_args: []
+# Structured authentication (AuthenticationConfiguration), as
+# rke2_authentication_config: the object below apiVersion/kind, e.g.
+# {jwt: [...]}. Non-empty: written to k3s_authentication_config_dir on the
+# server node (0600) and passed as --authentication-config. See README.
+k3s_authentication_config: {}
+# v1 since Kubernetes 1.34 (asserted against k3s_version); v1beta1 for 1.30-1.33.
+k3s_authentication_config_api_version: apiserver.config.k8s.io/v1
+k3s_authentication_config_dir: "{{ k3s_config_dir }}/authn"
+k3s_authentication_config_file: authentication-config.yaml
+# Alternative to k3s_authentication_config: path ON THE CONTROLLER to a
+# complete AuthenticationConfiguration file, copied byte for byte (as
+# rke2_authentication_config_src). Set one of the two, not both.
+k3s_authentication_config_src: ""
+# Before writing the authentication config the server node fetches each JWT
+# issuer's discovery document and checks its `issuer`. false skips it (e.g. a
+# first build of a cluster that hosts its own IdP).
+k3s_authentication_config_check_issuer: true
+
 kubeconfig_path: "{{ k3s_kubeconfig_path if install_k3s|bool else rke2_kubeconfig_path }}"
 # k3s datastore. true (default) = embedded etcd (`cluster-init: true`), required to
 # add more servers later. false = sqlite/kine: lighter on CPU, RAM and disk writes,

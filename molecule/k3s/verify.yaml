@@ -1,0 +1,48 @@
+---
+# kube-apiserver --authentication-config on the k3s server (k3s.yaml): the
+# flag in the k3s config, the file root-only, and the apiserver up with it.
+- name: Verify
+  hosts: initial_master_node
+  gather_facts: false
+  become: true
+
+  vars:
+    k3s_config_file: /etc/rancher/k3s/k3s-config.yaml
+    authn_file: /etc/rancher/k3s/authn/authentication-config.yaml
+
+  tasks:
+    - name: Read the k3s config
+      ansible.builtin.slurp:
+        src: "{{ k3s_config_file }}"
+      register: _k3s_config
+
+    - name: Stat the authentication config
+      ansible.builtin.stat:
+        path: "{{ authn_file }}"
+      register: _authn
+
+    - name: Read the authentication config
+      ansible.builtin.slurp:
+        src: "{{ authn_file }}"
+      register: _authn_content
+
+    - name: Flag, extra arg and file are in place
+      vars:
+        _args: "{{ (_k3s_config.content | b64decode | from_yaml)['kube-apiserver-arg'] | default([]) }}"
+        _doc: "{{ _authn_content.content | b64decode | from_yaml }}"
+      ansible.builtin.assert:
+        that:
+          - ('authentication-config=' ~ authn_file) in _args
+          - "'audit-log-maxage=30' in _args"
+          - _args | length == _args | unique | length
+          - _authn.stat.exists
+          - _authn.stat.mode == '0600'
+          - _authn.stat.pw_name == 'root'
+          - _doc.kind == 'AuthenticationConfiguration'
+          - _doc.jwt[0].issuer.url == 'https://zitadel.example.com'
+
+    - name: The apiserver runs with the authentication config
+      ansible.builtin.command: k3s kubectl get --raw=/readyz
+      register: _readyz
+      changed_when: false
+      failed_when: _readyz.stdout != 'ok'
