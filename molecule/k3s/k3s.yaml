@@ -17,8 +17,8 @@
     # kube-apiserver --authentication-config (verify.yaml checks flag and file).
     # No IdP in the scenario: the issuer check is off, OIDC logins would fail,
     # certificates and ServiceAccount tokens keep working.
-    k3s_kube_apiserver_args:
-      - audit-log-maxage=30
+    # side_effect.yaml adds an arg on the second converge (restart check, #63).
+    k3s_kube_apiserver_args: "{{ ['audit-log-maxage=30'] + (molecule_k3s_extra_apiserver_args | default([])) }}"
     k3s_authentication_config_check_issuer: false
     k3s_authentication_config:
       jwt:

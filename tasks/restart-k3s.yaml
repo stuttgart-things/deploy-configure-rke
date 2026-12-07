@@ -1,0 +1,39 @@
+---
+# Restart k3s (server) or k3s-agent after a config change the install script
+# did not apply (deploy-k3s.yaml, k3s_restart_on_config_change). The install
+# script restarts only when the binary, the unit or the env file changed;
+# for k3s-config.yaml or registries.yaml it prints "No change detected so
+# skipping service start" (#63).
+#
+# Not a blocking restart: k3s is Type=notify with TimeoutStartSec=0, so with
+# a broken kube-apiserver flag `systemctl restart` would hang the run (same
+# reason as restart-rke2-server.yaml). Restart without blocking, then wait for
+# a new activation of the unit and, on the server, /readyz; fail after
+# k3s_restart_ready_retries x k3s_restart_ready_delay.
+#
+# Vars: _k3s_restart_unit (k3s | k3s-agent), _k3s_restart_readyz (bool).
+- name: "Read the activation time of the unit {{ _k3s_restart_unit }}"
+  ansible.builtin.systemd:
+    name: "{{ _k3s_restart_unit }}"
+  register: _k3s_restart_before
+
+- name: "Restart after the config change, the install script did not: {{ _k3s_restart_unit }}"
+  ansible.builtin.systemd:
+    name: "{{ _k3s_restart_unit }}"
+    state: restarted
+    daemon_reload: true
+    no_block: true
+
+- name: "Wait until the unit is back: {{ _k3s_restart_unit }}"
+  ansible.builtin.shell: |
+    unit={{ _k3s_restart_unit }}
+    [ "$(systemctl is-active "$unit")" = active ] || exit 1
+    [ "$(systemctl show -p ActiveEnterTimestampMonotonic --value "$unit")" != "{{ _k3s_restart_before.status.ActiveEnterTimestampMonotonic }}" ] || exit 1
+    {% if _k3s_restart_readyz | bool %}
+    {{ k3s_binary_path }} kubectl --kubeconfig {{ k3s_kubeconfig_path }} get --raw=/readyz
+    {% endif %}
+  register: _k3s_restart_wait
+  retries: "{{ k3s_restart_ready_retries }}"
+  delay: "{{ k3s_restart_ready_delay }}"
+  until: _k3s_restart_wait.rc == 0
+  changed_when: false

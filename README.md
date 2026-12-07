@@ -574,7 +574,8 @@ as `cluster-init:` in the k3s config:
 Both a bool and the string form work (`-e k3s_cluster_init=false`, or the
 space-separated parameter string). Choose it before the **first** install:
 changing it on an existing node does not migrate the datastore. A changed
-k3s config file does trigger the install script, and with it a k3s restart.
+k3s config file restarts k3s (`k3s_restart_on_config_change`, see K3S
+KUBE-APISERVER below).
 
 </details>
 
@@ -830,18 +831,46 @@ k3s_authentication_config_src: /src/authentication-config.yaml
 **Restart.** A change of the authentication config alone restarts nothing:
 the apiserver reloads the file (`reloaded authentication config`) and keeps
 the old one if it rejects it. Adding (or removing) the flag changes
-`k3s-config.yaml`, so the role re-runs the k3s install script, which restarts
-k3s -- on a single-node cluster that is a short outage of everything on it.
-Pin `k3s_k8s_version` to the running build for that run, otherwise the install
-script upgrades k3s at the same time. kube-apiserver refuses to start on an
-invalid authentication config: validate the file first (see RKE2 above), and
-keep the admin kubeconfig as the way in when the IdP is down.
+`k3s-config.yaml`, and that restarts k3s -- on a single-node cluster a short
+outage of everything on it. Pin `k3s_k8s_version` to the running build for
+that run, otherwise the install script upgrades k3s at the same time.
+kube-apiserver refuses to start on an invalid authentication config: validate
+the file first (see RKE2 above), and keep the admin kubeconfig as the way in
+when the IdP is down.
+
+The k3s install script does **not** restart k3s for a changed
+`k3s-config.yaml` or `registries.yaml`. It restarts only if the binary, the
+systemd unit or its env file changed, otherwise it prints `No change detected
+so skipping service start` -- the run reports `changed`, but k3s keeps the old
+config (#63). So the role restarts k3s itself:
+
+```yaml
+k3s_restart_on_config_change: true   # default
+k3s_restart_ready_retries: 30        # x k3s_restart_ready_delay (s)
+k3s_restart_ready_delay: 10
+```
+
+- **When:** the k3s unit existed before the run, `k3s-config.yaml` or
+  `registries.yaml` changed, and the install script did not restart k3s
+  itself. A first install (the script starts k3s) and a version bump (new
+  binary, the script restarts k3s) get no second restart. Nothing changed:
+  no restart.
+- **How:** `systemctl restart --no-block k3s`, then wait until the unit is
+  active again with a new `ActiveEnterTimestamp` and `/readyz` answers; the
+  run fails if not, after retries x delay.
+- **Additional nodes** (k3s-agent): they read `registries.yaml`, not
+  `k3s-config.yaml`, so a changed `registries.yaml` restarts k3s-agent the
+  same way (without `/readyz`).
+- `false`: the changed files are written but not loaded (what earlier role
+  versions did, by accident); restart by hand (`systemctl restart k3s`) when
+  it suits you.
 
 Check on the server node:
 
 ```bash
 grep -A3 kube-apiserver-arg /etc/rancher/k3s/k3s-config.yaml
 stat -c '%a %U' /etc/rancher/k3s/authn/authentication-config.yaml   # 600 root
+systemctl show k3s -p ActiveEnterTimestamp     # after the config change?
 # with an ID token of the issuer:
 kubectl --token "$ID_TOKEN" auth whoami
 ```

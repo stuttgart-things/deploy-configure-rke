@@ -15,7 +15,7 @@
 # Server node only (the initial master; the additional nodes join as agents).
 # No restart on a change of this file alone: the apiserver reloads it (and
 # keeps the old one if it rejects it). Adding the flag changes the k3s config,
-# which re-runs the install script below -- that restarts k3s.
+# which restarts k3s below (k3s_restart_on_config_change).
 - name: Create kube-apiserver authentication config
   block:
     - name: Use either k3s_authentication_config or k3s_authentication_config_src
@@ -103,10 +103,14 @@
   register: k3s_registries_file
   when: k3s_registry_mirrors is defined or k3s_registry_configs is defined
 
-# The install script always ends with `systemctl restart k3s`, so running it on
-# every play restarted the apiserver on each re-run. Only run it when something
-# it owns would change: no server unit yet, a different k3s version, a changed
-# config/registries file, or a freshly staged offline binary.
+# The install script restarts k3s only when the binary, the systemd unit or
+# the env file changed (a new version, a staged offline binary, a first
+# install). Otherwise it prints "No change detected so skipping service start"
+# -- k3s-config.yaml and registries.yaml do not count (#63). Only run it when
+# something would change: no server unit yet, a different k3s version, a
+# changed config/registries file, or a freshly staged offline binary. A
+# config/registries change on an existing install is then applied by the
+# explicit restart after it.
 - name: Check installed k3s version
   ansible.builtin.command: "{{ k3s_binary_path }} --version"
   register: k3s_installed_version
@@ -131,6 +135,7 @@
     INSTALL_K3S_SKIP_DOWNLOAD: "{{ 'true' if k3s_airgapped_skip_download | bool else 'false' }}"
     INSTALL_K3S_SKIP_SELINUX_RPM: "{{ 'true' if k3s_skip_selinux_rpm | bool else 'false' }}"
     INSTALL_K3S_SELINUX_WARN: "{{ 'true' if k3s_selinux_warn | bool else 'false' }}"
+  register: k3s_install
   when:
     - inventory_hostname in groups['initial_master_node']
     - >-
@@ -141,6 +146,29 @@
       or k3s_config_file is changed
       or (k3s_registries_file | default({})) is changed
       or (k3s_airgapped_binary_download | default({})) is changed
+
+# The install script did not restart k3s for a changed k3s-config.yaml or
+# registries.yaml (see above): restart it here. Only on an existing install
+# (the unit was there before this run -- a fresh install was just started by
+# the script) and only when the script did not restart k3s itself ("systemd:
+# Starting k3s" in its output: version bump, staged binary, changed unit/env
+# file), so the same run never restarts k3s twice. Matching the restart line,
+# not "No change detected": if upstream rewords its messages, the worst case
+# is one restart too many, not a config that is silently never loaded. A
+# change of the authentication config alone is not in the condition: the
+# apiserver reloads that file.
+- name: Restart k3s to load the changed config
+  ansible.builtin.include_tasks: restart-k3s.yaml
+  vars:
+    _k3s_restart_unit: k3s
+    _k3s_restart_readyz: true
+  when:
+    - inventory_hostname in groups['initial_master_node']
+    - k3s_restart_on_config_change | bool
+    - k3s_server_unit.stat.exists
+    - k3s_config_file is changed or (k3s_registries_file | default({})) is changed
+    - k3s_install is not skipped
+    - k3s_install.stdout_lines | default([]) | select('search', 'Starting k3s$') | list | length == 0
 
 - name: Read k3s token from inital master
   ansible.builtin.command: cat {{ k3s_path_to_generated_token }}
@@ -168,6 +196,16 @@
   when: inventory_hostname in groups['initial_master_node']
   ignore_errors: true
 
+# The additional nodes run k3s-agent. It reads registries.yaml, but not
+# k3s-config.yaml (installed without --config, it would only read
+# config.yaml), so only a registries change needs a k3s-agent restart -- with
+# the same "No change detected" gap as on the server.
+- name: Check k3s agent unit
+  ansible.builtin.stat:
+    path: "{{ k3s_agent_unit_path }}"
+  register: k3s_agent_unit
+  when: inventory_hostname in groups['additional_master_nodes']
+
 - name: Deploy additional nodes
   ansible.builtin.shell: |
     curl -sfL {{ k3s_installscript_url }} | sh -s -
@@ -178,7 +216,21 @@
     INSTALL_K3S_SKIP_DOWNLOAD: "{{ 'true' if k3s_airgapped_skip_download | bool else 'false' }}"
     INSTALL_K3S_SKIP_SELINUX_RPM: "{{ 'true' if k3s_skip_selinux_rpm | bool else 'false' }}"
     INSTALL_K3S_SELINUX_WARN: "{{ 'true' if k3s_selinux_warn | bool else 'false' }}"
+  register: k3s_agent_install
   when: inventory_hostname in groups['additional_master_nodes']
+
+- name: Restart k3s-agent to load the changed registries
+  ansible.builtin.include_tasks: restart-k3s.yaml
+  vars:
+    _k3s_restart_unit: k3s-agent
+    _k3s_restart_readyz: false
+  when:
+    - inventory_hostname in groups['additional_master_nodes']
+    - k3s_restart_on_config_change | bool
+    - k3s_agent_unit.stat.exists
+    - (k3s_registries_file | default({})) is changed
+    - k3s_agent_install is not skipped
+    - k3s_agent_install.stdout_lines | default([]) | select('search', 'Starting k3s-agent$') | list | length == 0
 
 # The additional nodes join asynchronously after their install script
 # returns, so wait for each node object before labelling it.
